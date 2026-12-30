@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Damas com Sopro</title>
+<meta name="claude:search" content="Jogo de damas para duas pessoas no mesmo celular, com dama voadora, sopro, voltar jogada e peças que explodem. Tabuleiro 8x8 em modo claro ou escuro.">
+<style>
+:root{--fundo:#f7f1e6;--texto:#2a211b;--clara:#ecd9b5;--escura:#8a5a3c;--botao:#2f6f62;--bt:#fff;color-scheme:light;box-sizing:border-box;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--fundo:#17130f;--texto:#f1e8da;--clara:#b7a27e;--escura:#5a3a29;--botao:#57b7a3;--bt:#10201c;color-scheme:dark}}
+:root[data-theme="dark"]{--fundo:#17130f;--texto:#f1e8da;--clara:#b7a27e;--escura:#5a3a29;--botao:#57b7a3;--bt:#10201c;color-scheme:dark}
+body{margin:0;background:var(--fundo);color:var(--texto);font:600 16px system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;gap:10px;padding:12px;user-select:none;-webkit-user-select:none}
+h1{margin:0;font-size:22px}
+#vez,#aviso{min-height:22px;text-align:center}
+#aviso{color:#d9480f}
+#tab{display:grid;grid-template:repeat(8,1fr)/repeat(8,1fr);width:min(94vw,66vh,520px);aspect-ratio:1;touch-action:manipulation}
+.casa{position:relative;background:var(--clara);border:0;padding:0;min-width:0;min-height:0}
+.casa.e{background:var(--escura)}
+.p{position:absolute;inset:11%;border-radius:50%;display:grid;place-items:center;font-size:clamp(16px,5vw,30px);box-shadow:0 3px 0 #0007,inset 0 0 0 4px #0002}
+.p.b{background:#fbf7ee;color:#a86f00}.p.p2{background:#222027;color:#ffd166}
+.sel{outline:4px solid #ffd60a;outline-offset:1px}
+.comida{opacity:.35}
+.alvo{outline:4px dashed #ff5a36}
+nav{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.bt{border:0;border-radius:12px;background:var(--botao);color:var(--bt);font:inherit;padding:12px 16px}
+.bt[hidden]{display:none}
+.boom{position:absolute;left:50%;top:50%;width:9px;height:9px;border-radius:50%;pointer-events:none;z-index:5;animation:boom .7s ease-out forwards}
+@keyframes boom{to{transform:translate(var(--x),var(--y)) scale(.2);opacity:0}}
+#fim{position:fixed;inset:0;background:#000c;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center;padding:20px;z-index:9}
+#fim[hidden]{display:none}
+#triste{position:relative;width:150px;height:150px;border-radius:50%;display:grid;place-items:center;font-size:62px;animation:treme .12s linear infinite}
+@keyframes treme{25%{transform:translate(-6px,2px) rotate(-4deg)}75%{transform:translate(6px,-2px) rotate(4deg)}}
+.lagrima{position:absolute;top:56%;font-size:24px;animation:cai .7s ease-in infinite}
+@keyframes cai{to{transform:translateY(90px);opacity:0}}
+#grito{font-size:36px;font-weight:900;color:#ffd60a;min-height:44px}
+</style>
+</head>
+<body>
+<h1>Damas com Sopro</h1>
+<div id="vez"></div>
+<div id="tab"></div>
+<div id="aviso" role="status"></div>
+<nav><button class="bt" id="soprar" hidden>Soprar</button><button class="bt" id="voltar">Voltar jogada</button><button class="bt" id="nova">Nova partida</button></nav>
+<div id="fim" hidden><h2 id="quem"></h2><div id="triste"></div><div id="frase"></div><div id="grito"></div><button class="bt" id="outra">Nova partida</button><button class="bt" id="desfazer">Voltar jogada</button></div>
+<script>
+const $=id=>document.getElementById(id),DIR=[[-1,-1],[-1,1],[1,-1],[1,1]];
+const nome=c=>c==='b'?'Brancas':'Pretas',outra=c=>c==='b'?'p':'b';
+let t,vez,sel,feitos,sopro,soprando,fim,hist=[],esperas=[];
+const dentro=(l,c)=>l>=0&&l<8&&c>=0&&c<8;
+
+// capturas possíveis de um salto; as peças já comidas continuam bloqueando até o fim da jogada
+function saltos(b,i,p,com){
+  const r=[],l=i>>3,c=i%8;
+  for(const [dl,dc] of DIR){
+    let k=1;
+    if(p.d)while(dentro(l+dl*k,c+dc*k)&&!b[(l+dl*k)*8+c+dc*k])k++;
+    if(!dentro(l+dl*k,c+dc*k))continue;
+    const v=(l+dl*k)*8+c+dc*k;
+    if(!b[v]||b[v].c===p.c||com.includes(v))continue;
+    for(let n=k+1;dentro(l+dl*n,c+dc*n)&&!b[(l+dl*n)*8+c+dc*n];n++){r.push({v,para:(l+dl*n)*8+c+dc*n});if(!p.d)break}
+  }
+  return r;
+}
+// todos os caminhos de captura, sempre até o fim
+function caminhos(tab,i){
+  const p=tab[i],b=tab.slice(),todos=[];b[i]=null;
+  (function segue(pos,passos,com){
+    const s=saltos(b,pos,p,com);
+    if(!s.length&&passos.length)todos.push({passos,com});
+    s.forEach(x=>segue(x.para,[...passos,x.para],[...com,x.v]));
+  })(i,[],[]);
+  return todos;
+}
+function simples(b,i){
+  const p=b[i],r=[],l=i>>3,c=i%8;
+  for(const [dl,dc] of DIR){
+    if(!p.d&&dl!==(p.c==='b'?-1:1))continue;
+    for(let k=1;dentro(l+dl*k,c+dc*k)&&!b[(l+dl*k)*8+c+dc*k];k++){r.push((l+dl*k)*8+c+dc*k);if(!p.d)break}
+  }
+  return r;
+}
+const pecas=c=>t.map((p,i)=>p&&p.c===c?i:-1).filter(i=>i>=0);
+const podeJogar=i=>simples(t,i).length>0||caminhos(t,i).length>0;
+const copia=()=>({t:t.slice(),vez,sopro:sopro.slice()});
+
+function novo(){
+  t=Array.from({length:64},(_,i)=>{const l=i>>3;return (l+i%8)%2&&(l<3||l>4)?{c:l<3?'p':'b',d:false}:null});
+  vez='b';hist=[];sopro=[];limpar();desenhar();
+}
+function limpar(){sel=null;feitos=[];soprando=false;fim=false;esperas.forEach(clearTimeout);esperas=[];$('fim').hidden=true;$('aviso').textContent=''}
+function avisar(m){$('aviso').textContent=m}
+
+function desenhar(){
+  const tab=$('tab');tab.textContent='';
+  // durante uma captura múltipla, a peça aparece na casa onde parou
+  const pos=feitos.length?feitos[feitos.length-1]:sel;
+  const comidas=feitos.length?caminhoAtual().com.slice(0,feitos.length):[];
+  for(let i=0;i<64;i++){
+    const escura=((i>>3)+i%8)%2,casa=document.createElement('button');
+    casa.className='casa'+(escura?' e':'');casa.setAttribute('aria-label',`Linha ${(i>>3)+1}, coluna ${i%8+1}`);
+    let p=t[i];
+    if(feitos.length){if(i===pos)p=t[sel];else if(i===sel)p=null}
+    if(p){
+      const d=document.createElement('span');d.className='p '+(p.c==='b'?'b':'p2');d.textContent=p.d?'♛':'';
+      if(i===pos)d.classList.add('sel');
+      if(comidas.includes(i))d.classList.add('comida');
+      if(soprando&&sopro.includes(i))d.classList.add('alvo');
+      casa.append(d);
+    }
+    casa.onclick=()=>tocar(i);tab.append(casa);
+  }
+  $('vez').textContent=fim?'Fim de jogo':`Vez das ${nome(vez)}`;
+  $('soprar').hidden=!sopro.length||sel!==null||fim;
+}
+const combina=x=>feitos.every((s,k)=>x.passos[k]===s);
+const caminhoAtual=()=>caminhos(t,sel).find(combina);
+
+function tocar(i){
+  if(fim)return;
+  if(soprando){
+    if(sopro.includes(i))soprar(i);else avisar('Toque em uma das peças marcadas para soprar.');
+    return;
+  }
+  const p=t[i];
+  if(sel===null){
+    if(!p)return avisar('Toque em uma peça sua.');
+    if(p.c!==vez)return avisar('Essa peça não é sua.');
+    if(!podeJogar(i))return avisar('Essa peça não tem jogada. Escolha outra.');
+    sel=i;sopro=[];avisar('');return desenhar();
+  }
+  const cam=caminhos(t,sel).filter(combina);
+  // 1) próximo salto
+  if(cam.some(x=>x.passos[feitos.length]===i)){
+    feitos.push(i);avisar('');
+    const prontos=cam.filter(x=>x.passos[feitos.length-1]===i);
+    if(prontos.every(x=>x.passos.length===feitos.length))return concluir(i,prontos[0].com);
+    avisar('Continue comendo até o fim.');return desenhar();
+  }
+  // 2) direto na casa final
+  const finais=cam.filter(x=>x.passos[x.passos.length-1]===i);
+  if(finais.length){
+    if(new Set(finais.map(x=>[...x.com].sort().join())).size>1)return avisar('Há mais de um caminho até aí. Toque casa por casa.');
+    return concluir(i,finais[0].com);
+  }
+  if(!feitos.length&&simples(t,sel).includes(i))return concluir(i,[]);
+  const atual=feitos.length?feitos[feitos.length-1]:sel;
+  if(p&&i!==atual)return avisar('Peça tocada é peça jogada!');
+  avisar(feitos.length?'Jogada errada: continue comendo até o fim.':'Jogada errada. Tente outra casa.');
+}
+function concluir(para,comidas){
+  // quem podia comer e não comeu pode ser soprado
+  const devia=comidas.length?[]:pecas(vez).filter(i=>caminhos(t,i).length).map(i=>i===sel?para:i);
+  hist.push(copia());
+  const p={...t[sel]};t[sel]=null;t[para]=p;
+  comidas.forEach(i=>{explodir(i,t[i].c);t[i]=null});
+  if((para>>3)===(p.c==='b'?0:7))p.d=true;
+  sel=null;feitos=[];sopro=devia;vez=outra(vez);avisar(devia.length?`As ${nome(vez)} podem soprar antes de jogar.`:'');
+  desenhar();conferir();
+}
+function soprar(i){
+  hist.push(copia());
+  explodir(i,t[i].c);t[i]=null;sopro=[];soprando=false;avisar('Soprou! Agora faça sua jogada.');
+  desenhar();conferir();
+}
+function conferir(){
+  const b=pecas('b'),p=pecas('p'),todas=[...b,...p];
+  if(!b.length)return terminar('p');
+  if(!p.length)return terminar('b');
+  const menor=Math.min(b.length,p.length),maior=Math.max(b.length,p.length);
+  if(todas.every(i=>t[i].d)&&menor===1&&maior<=2){fim=true;sopro=[];desenhar();return avisar('Empate! Restaram só damas.')}
+  if(!sopro.length&&!pecas(vez).some(podeJogar))terminar(outra(vez));
+}
+function explodir(i,cor){
+  // espera o tabuleiro ser redesenhado
+  setTimeout(()=>{const alvo=$('tab').children[i];estouro(alvo,cor)},0);
+}
+function estouro(alvo,cor){
+  for(let n=0;n<18;n++){
+    const s=document.createElement('span'),a=n/18*6.28,d=30+Math.random()*35;
+    s.className='boom';s.style.background=['#ff5a36','#ffd60a',cor==='b'?'#fff':'#444'][n%3];
+    s.style.setProperty('--x',Math.cos(a)*d+'px');s.style.setProperty('--y',Math.sin(a)*d+'px');
+    alvo.append(s);setTimeout(()=>s.remove(),800);
+  }
+}
+function terminar(venceu){
+  fim=true;sopro=[];desenhar();
+  const perdeu=outra(venceu),x=$('triste');
+  x.style.cssText=`background:${perdeu==='b'?'#fbf7ee':'#3a3742'};visibility:visible`;
+  x.textContent='😭';
+  [8,78].forEach(esq=>{const g=document.createElement('span');g.className='lagrima';g.textContent='💧';g.style.left=esq+'%';x.append(g)});
+  $('quem').textContent=`${nome(venceu)} venceram!`;$('frase').textContent='peça perdedora, fraca e bufona!';$('grito').textContent='';$('fim').hidden=false;
+  esperas.push(setTimeout(()=>{
+    const caixa=document.createElement('div');caixa.style.cssText=x.style.cssText+';position:relative;width:150px;height:150px;background:none';
+    x.style.visibility='hidden';x.before(caixa);estouro(caixa,perdeu);estouro(caixa,perdeu);
+    $('grito').textContent='ELA É BUFONA!';
+    esperas.push(setTimeout(()=>caixa.remove(),800));
+  },2600));
+}
+function voltar(){
+  // no meio de uma captura, volta ao começo dela; a peça tocada continua escolhida
+  if(feitos.length){feitos=[];avisar('');return desenhar()}
+  const h=hist.pop();
+  if(!h)return avisar('Não há jogada para voltar.');
+  limpar();({t,vez,sopro}=h);desenhar();
+}
+$('soprar').onclick=()=>{
+  if(sopro.length===1)return soprar(sopro[0]);
+  soprando=true;avisar('Escolha qual peça marcada vai ser soprada.');desenhar();
+};
+$('voltar').onclick=$('desfazer').onclick=voltar;
+$('nova').onclick=$('outra').onclick=novo;
+novo();
+</script>
+</body>
+</html>
